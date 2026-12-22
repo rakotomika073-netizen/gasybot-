@@ -1,7 +1,9 @@
 package com.botmacro.runner
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +21,10 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val REQ_MEDIA_PROJECTION = 4401
+    }
 
     data class AppChoice(val label: String, val packageName: String) {
         override fun toString(): String = "$label\n$packageName"
@@ -120,8 +126,9 @@ class MainActivity : AppCompatActivity() {
 
         btnResetMacro.setOnClickListener {
             MacroStorage.clearLiveMacro(this)
-            statusText.text = "Preset active: Jery Video, Smart Like & Scroll (Points) (3 steps)"
-            Toast.makeText(this, "Live recording cleared. Using preset.", Toast.LENGTH_SHORT).show()
+            MacroAccessibilityService.instance?.resetCounters()
+            statusText.text = "Auto Smart-Like vonona (2s-4s random)"
+            Toast.makeText(this, "Kaontera naverina 0. Auto Smart-Like vonona!", Toast.LENGTH_SHORT).show()
         }
 
         btnLaunch.setOnClickListener {
@@ -136,43 +143,70 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
-            val overlayIntent = Intent(this, FloatingControlService::class.java)
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(overlayIntent)
-                } else {
-                    startService(overlayIntent)
-                }
-            } catch (e: Exception) {
-                Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
-                return@setOnClickListener
-            }
-
-            val targetLaunch = if (selectedPkg.isNotEmpty()) {
-                packageManager.getLaunchIntentForPackage(selectedPkg)
-            } else null
-
-            if (targetLaunch != null) {
-                targetLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                // Miandry kely 350ms mba hipoitra aloha ny floating bar vao misokatra ny app
-                Handler(Looper.getMainLooper()).postDelayed({
-                    try {
-                        startActivity(targetLaunch)
-                    } catch (_: Exception) {
-                        Toast.makeText(this, "Tsy afaka nanokatra ilay app.", Toast.LENGTH_LONG).show()
-                    }
-                }, 350L)
+            if (!ScreenColorReader.hasPermission()) {
+                val mpMgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                @Suppress("DEPRECATION")
+                startActivityForResult(mpMgr.createScreenCaptureIntent(), REQ_MEDIA_PROJECTION)
             } else {
-                Toast.makeText(this, "Pick an installed APK from the list first.", Toast.LENGTH_LONG).show()
+                startOverlayAndOpenTarget()
             }
         }
 
-        val modeLabel = if (MacroStorage.hasLiveMacro(this)) {
-            "Live recorded macro saved"
-        } else {
-            "Preset: Jery Video, Smart Like & Scroll (Points) (3 steps)"
+        statusText.text = "Auto Smart-Like vonona (2s-4s random · Orange skip)"
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_MEDIA_PROJECTION) {
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                ScreenColorReader.setPermissionData(resultCode, data)
+                Toast.makeText(
+                    this,
+                    "Fanamarinana loko ORANGE velona!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Tsy afaka mijery loko orange raha tsy ekena!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            startOverlayAndOpenTarget()
         }
-        statusText.text = modeLabel
+    }
+
+    private fun startOverlayAndOpenTarget() {
+        val overlayIntent = Intent(this, FloatingControlService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(overlayIntent)
+            } else {
+                startService(overlayIntent)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val targetLaunch = if (selectedPkg.isNotEmpty()) {
+            packageManager.getLaunchIntentForPackage(selectedPkg)
+        } else null
+
+        if (targetLaunch != null) {
+            targetLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    startActivity(targetLaunch)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Tsy afaka nanokatra ilay app.", Toast.LENGTH_LONG).show()
+                }
+            }, 350L)
+        } else {
+            Toast.makeText(this, "Pick an installed APK from the list first.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun loadInstalledLaunchableApps(): List<AppChoice> {
