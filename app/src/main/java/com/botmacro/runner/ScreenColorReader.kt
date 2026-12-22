@@ -35,12 +35,21 @@ object ScreenColorReader {
         private set
 
     @Volatile
+    var lastOrangePercent: Int = 0
+        private set
+
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    @Volatile
     var lastFrameAtMs: Long = 0L
         private set
 
     fun setPermissionData(code: Int, data: Intent?) {
         resultCode = code
         resultData = data
+        lastError = null
     }
 
     fun hasPermission(): Boolean = resultData != null
@@ -48,11 +57,18 @@ object ScreenColorReader {
     fun isActive(): Boolean = mediaProjection != null
 
     fun start(context: Context): Boolean {
-        val data = resultData ?: return false
+        val data = resultData
+        if (data == null) {
+            lastError = "NoPerm"
+            return false
+        }
         if (mediaProjection != null) return true
 
         val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-            ?: return false
+        if (mgr == null) {
+            lastError = "NoMgr"
+            return false
+        }
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -63,7 +79,11 @@ object ScreenColorReader {
         val density = metrics.densityDpi
 
         return try {
-            val projection = mgr.getMediaProjection(resultCode, data) ?: return false
+            val projection = mgr.getMediaProjection(resultCode, data)
+            if (projection == null) {
+                lastError = "NullProj"
+                return false
+            }
             val thread = HandlerThread("BotMacroColorReader").apply { start() }
             val threadHandler = Handler(thread.looper)
 
@@ -91,7 +111,7 @@ object ScreenColorReader {
 
                     val cx = imgW * LIKE_CENTER_X_RATIO
                     val cy = imgH * LIKE_CENTER_Y_RATIO
-                    val radii = floatArrayOf(imgW * 0.030f, imgW * 0.044f)
+                    val radii = floatArrayOf(imgW * 0.030f, imgW * 0.042f)
 
                     var orangeHits = 0
                     var total = 0
@@ -117,10 +137,14 @@ object ScreenColorReader {
                     }
 
                     if (total > 0) {
-                        latestIsOrange = (orangeHits.toFloat() / total) >= 0.30f
+                        val ratio = orangeHits.toFloat() / total
+                        lastOrangePercent = (ratio * 100f).roundToInt()
+                        latestIsOrange = ratio >= 0.20f
                         lastFrameAtMs = System.currentTimeMillis()
+                        lastError = null
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    lastError = e.javaClass.simpleName
                 } finally {
                     try {
                         image.close()
@@ -145,15 +169,17 @@ object ScreenColorReader {
             virtualDisplay = vd
             handlerThread = thread
             handler = threadHandler
+            lastError = null
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastError = e.javaClass.simpleName
             stop()
             false
         }
     }
 
     fun isOrangeLikeColor(r: Int, g: Int, b: Int): Boolean {
-        return r >= 195 && g in 75..195 && b <= 95 && (r - b) >= 120 && (r - g) >= 35
+        return r >= 180 && g in 55..215 && b <= 115 && (r - b) >= 95 && (r - g) >= 25
     }
 
     fun stop() {
