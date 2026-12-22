@@ -36,8 +36,8 @@ class MacroAccessibilityService : AccessibilityService() {
 
         // Swipe mafy sy mazava eo amin'ny faritra malalaka (ambany ny floating bar!)
         private const val SWIPE_X_RATIO = 0.50f
-        private const val SWIPE_START_Y_RATIO = 0.78f
-        private const val SWIPE_END_Y_RATIO = 0.27f
+        private const val SWIPE_START_Y_RATIO = 0.80f
+        private const val SWIPE_END_Y_RATIO = 0.19f
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -174,6 +174,7 @@ class MacroAccessibilityService : AccessibilityService() {
                             if (!sleepInterruptibly(220L)) break
                         }
                     }
+                    val swipeDur = Random.nextLong(175L, 235L)
 
                     if (!isRunning) break
 
