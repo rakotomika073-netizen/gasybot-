@@ -28,7 +28,7 @@ class MacroAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: MacroAccessibilityService? = null
 
-        // Fotoana fijerena video random: 2s - 4s (miovaova isaky ny video)
+        // Fotoana fijerena video random: 2s - 4s
         private const val MIN_WATCH_MS = 2000L
         private const val MAX_WATCH_MS = 4000L
 
@@ -36,10 +36,10 @@ class MacroAccessibilityService : AccessibilityService() {
         private const val LIKE_X_RATIO = ScreenColorReader.LIKE_CENTER_X_RATIO
         private const val LIKE_Y_RATIO = ScreenColorReader.LIKE_CENTER_Y_RATIO
 
-        // Faritra swipe miakatra eo afovoany (tsy mikasika bokotra hafa)
+        // Swipe haingana sy lava eo afovoany (manimba ilay snapper/ViewPager2!)
         private const val SWIPE_X_RATIO = 0.48f
-        private const val SWIPE_START_Y_RATIO = 0.72f
-        private const val SWIPE_END_Y_RATIO = 0.25f
+        private const val SWIPE_START_Y_RATIO = 0.78f
+        private const val SWIPE_END_Y_RATIO = 0.14f
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -118,14 +118,6 @@ class MacroAccessibilityService : AccessibilityService() {
         return fg == null || fg == lockedPkg
     }
 
-    /**
-     * Auto-loop 100%:
-     * 1) Mijery video random (2s - 4s)
-     * 2) Manamarina raha efa ORANGE (efa voa-like) ny boriborin'ny fo
-     *    - ORANGE -> SKIP (tsy manala like mihitsy!)
-     *    - MAINTY -> LIKE indray mandeha
-     * 3) Scroll miakatra toy ny olombelona -> miverina foana mandra-pindrina Stop
-     */
     fun startMacro() {
         if (isRunning) return
 
@@ -146,48 +138,58 @@ class MacroAccessibilityService : AccessibilityService() {
                     }
                     if (!isRunning) break
 
-                    // 1) Mijery video mandritra ny 2s - 4s (random isaky ny video)
+                    // 1) Mijery video random: 2s - 4s
                     val watchMs = Random.nextLong(MIN_WATCH_MS, MAX_WATCH_MS + 1)
                     val secText = String.format("%.1fs", watchMs / 1000.0)
                     handler.post { onStatusMessage?.invoke("${getCountsLabel()} · $secText") }
                     if (!sleepInterruptibly(watchMs)) break
 
-                    // Hamarino indray raha mbola ao anaty app
                     if (!isInsideLockedApp(lockedPkg)) continue
 
-                    // 2) Smart Like check (ORANGE ring = efa voa-like -> SKIP!)
-                    val alreadyLiked = if (smartLikeEnabled) {
-                        isAlreadyLikedAt(likeX, likeY, realW, realH)
+                    // 2) Smart Like check (FAIL-SAFE: tsy mikitika mihitsy raha tsy azo antoka!)
+                    val state: Boolean? = if (smartLikeEnabled) {
+                        checkAlreadyLikedState(likeX, likeY, realW, realH)
                     } else {
                         false
                     }
 
-                    if (alreadyLiked) {
-                        skippedCount++
-                        handler.post { onStatusMessage?.invoke("Skip! ${getCountsLabel()}") }
-                        if (!sleepInterruptibly(Random.nextLong(120L, 260L))) break
-                    } else {
-                        val tx = applyJitter(likeX, 10)
-                        val ty = applyJitter(likeY, 10)
-                        val tapDur = Random.nextLong(55L, 115L)
-                        dispatchTap(tx, ty, tapDur)
-                        likedCount++
-                        handler.post { onStatusMessage?.invoke("${getCountsLabel()}") }
-                        if (!sleepInterruptibly(Random.nextLong(260L, 480L))) break
+                    when (state) {
+                        true -> {
+                            skippedCount++
+                            val pct = ScreenColorReader.lastOrangePercent
+                            handler.post { onStatusMessage?.invoke("SKIP O:$pct% | ${getCountsLabel()}") }
+                            if (!sleepInterruptibly(Random.nextLong(150L, 260L))) break
+                        }
+                        false -> {
+                            val tx = applyJitter(likeX, 8)
+                            val ty = applyJitter(likeY, 8)
+                            val tapDur = Random.nextLong(55L, 105L)
+                            dispatchTap(tx, ty, tapDur)
+                            likedCount++
+                            val pct = ScreenColorReader.lastOrangePercent
+                            handler.post { onStatusMessage?.invoke("LIKE O:$pct% | ${getCountsLabel()}") }
+                            if (!sleepInterruptibly(Random.nextLong(260L, 460L))) break
+                        }
+                        null -> {
+                            // Tsy nahazo sary mazava ny ScreenColorReader -> TSY kitihina mba tsy hanala like!
+                            val err = ScreenColorReader.lastError ?: "NoImg"
+                            handler.post { onStatusMessage?.invoke("$err! | ${getCountsLabel()}") }
+                            if (!sleepInterruptibly(220L)) break
+                        }
                     }
 
                     if (!isRunning) break
 
-                    // 3) Scroll miakatra toy ny olombelona (misy fiolikolika kely)
-                    val sx = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.08f - 0.04f))
-                    val sy = realH * (SWIPE_START_Y_RATIO + (Random.nextFloat() * 0.05f - 0.025f))
-                    val ex = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.08f - 0.04f))
-                    val ey = realH * (SWIPE_END_Y_RATIO + (Random.nextFloat() * 0.05f - 0.025f))
-                    val swipeDur = Random.nextLong(260L, 440L)
-                    dispatchHumanSwipe(sx, sy, ex, ey, swipeDur)
+                    // 3) Flick mahitsy, lava sy haingana (140ms - 195ms) mba hivadika tsara ny video!
+                    val sx = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.05f - 0.025f))
+                    val sy = realH * (SWIPE_START_Y_RATIO + (Random.nextFloat() * 0.03f - 0.015f))
+                    val ex = sx + Random.nextInt(-14, 15)
+                    val ey = realH * (SWIPE_END_Y_RATIO + (Random.nextFloat() * 0.03f - 0.015f))
+                    val swipeDur = Random.nextLong(140L, 195L)
+                    dispatchFastFlick(sx, sy, ex, ey, swipeDur)
 
-                    // Miandry kely hisokatra tsara ny video manaraka
-                    if (!sleepInterruptibly(Random.nextLong(520L, 860L))) break
+                    // Miandry tsara (1.0s - 1.35s) hifaranan'ny scroll sy hisokatra ny video vaovao!
+                    if (!sleepInterruptibly(Random.nextLong(1000L, 1350L))) break
                 } catch (_: InterruptedException) {
                     break
                 } catch (_: Exception) {
@@ -260,37 +262,45 @@ class MacroAccessibilityService : AccessibilityService() {
         sleepInterruptibly(durationMs + 40L)
     }
 
-    private fun dispatchHumanSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
-        val midX = (x1 + x2) / 2f + Random.nextInt(-22, 23)
-        val midY = (y1 + y2) / 2f
+    private fun dispatchFastFlick(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
         val path = Path().apply {
             moveTo(x1, y1)
-            quadTo(midX, midY, x2, y2)
+            lineTo(x2, y2)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         handler.post { dispatchGesture(gesture, null, null) }
-        sleepInterruptibly(durationMs + 50L)
+        sleepInterruptibly(durationMs + 60L)
     }
 
-    private fun isAlreadyLikedAt(x: Float, y: Float, width: Float, height: Float): Boolean {
-        // 1. MediaProjection (mandeha Android 8.1 Vivo Y85 -> Android 15!)
-        val orangeState = ScreenColorReader.latestIsOrange
-        if (ScreenColorReader.isActive() && orangeState != null) {
-            return orangeState
-        }
-
-        // 2. Accessibility UI node check (raha misy marika selected/unlike)
+    /**
+     * Mamerina:
+     * - true  = efa ORANGE (efa voa-like) -> SKIP!
+     * - false = tsy orange (mbola mainty) -> LIKE!
+     * - null  = tsy nahazo sary mazava -> TSY kitihina!
+     */
+    private fun checkAlreadyLikedState(x: Float, y: Float, width: Float, height: Float): Boolean? {
+        // 1. Node check haingana
         val root = rootInActiveWindow
         if (root != null && hasLikedNodeAt(root, x.toInt(), y.toInt())) {
             return true
         }
 
-        // 3. Fallback Android 11+ takeScreenshot (orange ring check)
+        // 2. MediaProjection (mandeha Vivo Y85 / Android 8.1!)
+        if (ScreenColorReader.isActive()) {
+            val orange = ScreenColorReader.latestIsOrange
+            if (orange != null) {
+                return orange
+            }
+        }
+
+        // 3. Fallback Android 11+ takeScreenshot
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return isOrangeRingViaScreenshot(x, y, width, height)
         }
-        return false
+
+        // FAIL-SAFE: aza mikitika mihitsy raha tsy nahazo loko marina!
+        return null
     }
 
     private fun hasLikedNodeAt(node: AccessibilityNodeInfo, x: Int, y: Int): Boolean {
@@ -328,7 +338,7 @@ class MacroAccessibilityService : AccessibilityService() {
                         val bmp = Bitmap.wrapHardwareBuffer(hwBuffer, result.colorSpace)
                         if (bmp != null) {
                             val swBmp = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                            val radii = floatArrayOf(imgW * 0.030f, imgW * 0.044f)
+                            val radii = floatArrayOf(imgW * 0.030f, imgW * 0.042f)
                             var orangeHits = 0
                             var total = 0
                             for (radius in radii) {
@@ -350,7 +360,7 @@ class MacroAccessibilityService : AccessibilityService() {
                                     }
                                 }
                             }
-                            if (total > 0 && orangeHits.toFloat() / total >= 0.30f) {
+                            if (total > 0 && orangeHits.toFloat() / total >= 0.20f) {
                                 isOrange = true
                             }
                             swBmp.recycle()
