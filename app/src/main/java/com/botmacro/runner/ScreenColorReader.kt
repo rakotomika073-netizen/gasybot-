@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -21,6 +22,7 @@ object ScreenColorReader {
     const val LIKE_CENTER_X_RATIO = 0.904f
     const val LIKE_CENTER_Y_RATIO = 0.414f
 
+    private val lock = Any()
     private var resultCode: Int = 0
     private var resultData: Intent? = null
 
@@ -36,6 +38,10 @@ object ScreenColorReader {
 
     @Volatile
     var lastOrangePercent: Int = 0
+        private set
+
+    @Volatile
+    var frameCount: Int = 0
         private set
 
     @Volatile
@@ -56,6 +62,15 @@ object ScreenColorReader {
 
     fun isActive(): Boolean = mediaProjection != null
 
+    fun getDebugState(): String {
+        if (!hasPermission()) return "NoPerm"
+        val err = lastError
+        if (err != null) return err
+        if (!isActive()) return "NoAct"
+        if (frameCount == 0) return "0Frm"
+        return "O:$lastOrangePercent%"
+    }
+
     fun start(context: Context): Boolean {
         val data = resultData
         if (data == null) {
@@ -74,8 +89,9 @@ object ScreenColorReader {
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(metrics)
 
-        val width = metrics.widthPixels.coerceAtLeast(1)
-        val height = metrics.heightPixels.coerceAtLeast(1)
+        // 1/2 resolution + isa pair -> maivana sy zakain'ny Vivo Y85 (MediaTek) tsara!
+        val capW = ((metrics.widthPixels / 2).coerceAtLeast(2)) and 1.inv()
+        val capH = ((metrics.heightPixels / 2).coerceAtLeast(2)) and 1.inv()
         val density = metrics.densityDpi
 
         return try {
@@ -93,70 +109,15 @@ object ScreenColorReader {
                 }
             }, threadHandler)
 
-            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 3)
             reader.setOnImageAvailableListener({ ir ->
-                val image = try {
-                    ir.acquireLatestImage()
-                } catch (_: Exception) {
-                    null
-                } ?: return@setOnImageAvailableListener
-
-                try {
-                    val plane = image.planes[0]
-                    val buffer = plane.buffer
-                    val pixelStride = plane.pixelStride
-                    val rowStride = plane.rowStride
-                    val imgW = image.width
-                    val imgH = image.height
-
-                    val cx = imgW * LIKE_CENTER_X_RATIO
-                    val cy = imgH * LIKE_CENTER_Y_RATIO
-                    val radii = floatArrayOf(imgW * 0.030f, imgW * 0.042f)
-
-                    var orangeHits = 0
-                    var total = 0
-
-                    for (radius in radii) {
-                        for (deg in 0 until 360 step 30) {
-                            val rad = Math.toRadians(deg.toDouble())
-                            val px = (cx + radius * cos(rad)).roundToInt()
-                            val py = (cy + radius * sin(rad)).roundToInt()
-                            if (px in 0 until imgW && py in 0 until imgH) {
-                                val offset = py * rowStride + px * pixelStride
-                                if (offset >= 0 && offset + 2 < buffer.limit()) {
-                                    val r = buffer.get(offset).toInt() and 0xFF
-                                    val g = buffer.get(offset + 1).toInt() and 0xFF
-                                    val b = buffer.get(offset + 2).toInt() and 0xFF
-                                    total++
-                                    if (isOrangeLikeColor(r, g, b)) {
-                                        orangeHits++
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (total > 0) {
-                        val ratio = orangeHits.toFloat() / total
-                        lastOrangePercent = (ratio * 100f).roundToInt()
-                        latestIsOrange = ratio >= 0.20f
-                        lastFrameAtMs = System.currentTimeMillis()
-                        lastError = null
-                    }
-                } catch (e: Exception) {
-                    lastError = e.javaClass.simpleName
-                } finally {
-                    try {
-                        image.close()
-                    } catch (_: Exception) {
-                    }
-                }
+                processLatestImage(ir)
             }, threadHandler)
 
             val vd = projection.createVirtualDisplay(
                 "BotMacroLikeDetector",
-                width,
-                height,
+                capW,
+                capH,
                 density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface,
@@ -169,12 +130,81 @@ object ScreenColorReader {
             virtualDisplay = vd
             handlerThread = thread
             handler = threadHandler
+            frameCount = 0
             lastError = null
             true
         } catch (e: Exception) {
             lastError = e.javaClass.simpleName
             stop()
             false
+        }
+    }
+
+    fun trySampleNow(): Boolean? {
+        val reader = imageReader ?: return latestIsOrange
+        processLatestImage(reader)
+        return latestIsOrange
+    }
+
+    private fun processLatestImage(reader: ImageReader) {
+        synchronized(lock) {
+            val image: Image = try {
+                reader.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            } ?: return
+
+            try {
+                val plane = image.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val imgW = image.width
+                val imgH = image.height
+
+                val cx = imgW * LIKE_CENTER_X_RATIO
+                val cy = imgH * LIKE_CENTER_Y_RATIO
+                val radii = floatArrayOf(imgW * 0.030f, imgW * 0.042f)
+
+                var orangeHits = 0
+                var total = 0
+
+                for (radius in radii) {
+                    for (deg in 0 until 360 step 30) {
+                        val rad = Math.toRadians(deg.toDouble())
+                        val px = (cx + radius * cos(rad)).roundToInt()
+                        val py = (cy + radius * sin(rad)).roundToInt()
+                        if (px in 0 until imgW && py in 0 until imgH) {
+                            val offset = py * rowStride + px * pixelStride
+                            if (offset >= 0 && offset + 2 < buffer.limit()) {
+                                val r = buffer.get(offset).toInt() and 0xFF
+                                val g = buffer.get(offset + 1).toInt() and 0xFF
+                                val b = buffer.get(offset + 2).toInt() and 0xFF
+                                total++
+                                if (isOrangeLikeColor(r, g, b)) {
+                                    orangeHits++
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (total > 0) {
+                    val ratio = orangeHits.toFloat() / total
+                    lastOrangePercent = (ratio * 100f).roundToInt()
+                    latestIsOrange = ratio >= 0.20f
+                    frameCount++
+                    lastFrameAtMs = System.currentTimeMillis()
+                    lastError = null
+                }
+            } catch (e: Exception) {
+                lastError = e.javaClass.simpleName
+            } finally {
+                try {
+                    image.close()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -209,5 +239,6 @@ object ScreenColorReader {
         handlerThread = null
         handler = null
         latestIsOrange = null
+        frameCount = 0
     }
 }
