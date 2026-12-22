@@ -34,7 +34,7 @@ class MacroAccessibilityService : AccessibilityService() {
         private const val LIKE_X_RATIO = ScreenColorReader.LIKE_CENTER_X_RATIO
         private const val LIKE_Y_RATIO = ScreenColorReader.LIKE_CENTER_Y_RATIO
 
-        // Swipe mafy sy mazava eo amin'ny faritra malalaka (ambany ny floating bar!)
+        // Swipe lava sy haingana (80% -> 19%, 61% ny écran!)
         private const val SWIPE_X_RATIO = 0.50f
         private const val SWIPE_START_Y_RATIO = 0.80f
         private const val SWIPE_END_Y_RATIO = 0.19f
@@ -174,25 +174,23 @@ class MacroAccessibilityService : AccessibilityService() {
                             if (!sleepInterruptibly(220L)) break
                         }
                     }
-                    val swipeDur = Random.nextLong(175L, 235L)
 
                     if (!isRunning) break
 
-                    // 3) Strong vertical swipe (78% -> 27%, 220ms-300ms) + miandry onCompleted
+                    // 3) Strong vertical swipe (80% -> 19%, 175ms-235ms)
                     val sx = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.06f - 0.03f))
                     val sy = realH * (SWIPE_START_Y_RATIO + (Random.nextFloat() * 0.02f - 0.01f))
                     val ex = sx + Random.nextInt(-10, 11)
                     val ey = realH * (SWIPE_END_Y_RATIO + (Random.nextFloat() * 0.02f - 0.01f))
-                    val swipeDur = Random.nextLong(220L, 300L)
+                    val swipeDur = Random.nextLong(175L, 235L)
                     val swiped = dispatchStrongSwipe(sx, sy, ex, ey, swipeDur)
                     if (!swiped && isRunning) {
                         handler.post { onStatusMessage?.invoke("SwpX | ${getCountsLabel()}") }
-                        // Fanandramana faharoa fohy kokoa raha nosakanan'ny overlay
-                        dispatchStrongSwipe(sx, realH * 0.78f, ex, realH * 0.32f, 240L)
+                        dispatchStrongSwipe(sx, realH * 0.80f, ex, realH * 0.25f, 200L)
                     }
 
-                    // Miandry tsara (850ms - 1.2s) hisokatra ny video vaovao
-                    if (!sleepInterruptibly(Random.nextLong(850L, 1200L))) break
+                    // Miandry tsara (1.0s - 1.35s) hisokatra ny video vaovao
+                    if (!sleepInterruptibly(Random.nextLong(1000L, 1350L))) break
                 } catch (_: InterruptedException) {
                     break
                 } catch (_: Exception) {
