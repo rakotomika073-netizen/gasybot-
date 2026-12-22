@@ -1,0 +1,42 @@
+{
+  "name": "Jery Video, Smart Like & Scroll (Points)",
+  "targetPackage": "com.video.earn.app",
+  "screenWidth": 1080,
+  "screenHeight": 2400,
+  "loopCount": 5,
+  "speedMultiplier": 1,
+  "jitterPx": 10,
+  "jitterMs": 180,
+  "steps": [
+    {
+      "order": 1,
+      "type": "like_if_unliked",
+      "label": "Tsindry Like (raha mbola tsy mena ny fo)",
+      "x": 960,
+      "y": 1460,
+      "durationMs": 75,
+      "delayAfterMs": 350,
+      "checkMode": "pixel_red_or_node"
+    },
+    {
+      "order": 2,
+      "type": "wait",
+      "label": "Mijery kely ilay video (Watch time)",
+      "x": 540,
+      "y": 1200,
+      "durationMs": 2800,
+      "delayAfterMs": 250
+    },
+    {
+      "order": 3,
+      "type": "swipe",
+      "label": "Scroll mankany amin’ny video manaraka",
+      "x": 540,
+      "y": 1780,
+      "x2": 540,
+      "y2": 520,
+      "durationMs": 380,
+      "delayAfterMs": 750
+    }
+  ]
+}

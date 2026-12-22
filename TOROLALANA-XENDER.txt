@@ -1,0 +1,24 @@
+GasyBot — Tetikasa Android APK (Mijery video, Like & Scroll)
+================================================
+
+FOMBA 1 (MAIVANA INDRINDRA — tsy mila Android Studio eo amin'ny PC):
+1. Esory (Extract) ity rakitra ZIP ity eo amin'ny ordinateur.
+2. Sokafy https://github.com dia mamorona repo vaovao (ohatra: "gasybot-apk").
+3. Ampidiro ao (Upload files) ny rakitra rehetra ao anatiny — ATAOVY AZO ANTOKA fa tafiditra koa ilay dossier ".github/workflows/build-apk.yml".
+4. Mandehana ao amin'ny onglet "Actions" eo ambony ao amin'ny GitHub dia miandrasa ~2 minitra.
+5. Rehefa misy marika maitso, tsindrio ilay build dia alao ny "GasyBot-APK" -> hahazo app-debug.apk.
+6. Alefaso amin'ny finday Android amin'ny alalan'ny XENDER ilay app-debug.apk dia apetraho!
+
+FOMBA 2 (Ao amin'ny Android Studio eo amin'ny PC):
+1. Esory (Extract) ity ZIP ity.
+2. Sokafy Android Studio -> Open -> fidio ity dossier ity.
+3. Miandrasa Gradle sync.
+4. Tsindrio Build -> Build Bundle(s) / APK(s) -> Build APK(s).
+5. Alao ilay rakitra: app/build/outputs/apk/debug/app-debug.apk
+6. Alefaso amin'ny finday Android amin'ny XENDER!
+
+REHEFA TAFAPETRAKA EO AMIN'NY FINDAY:
+1. Sokafy ny app GasyBot.
+2. Omeo alalana "Superposer sur d'autres applis" (Floating Overlay).
+3. Alefaso ny "GasyBot Auto-Click" ao amin'ny Accessibilité.
+4. Tsindrio "Sokafy ilay bokotra mitsingevana", sokafy ny app video (TikTok/Reels/Shorts), dia tsindrio Alefa!
