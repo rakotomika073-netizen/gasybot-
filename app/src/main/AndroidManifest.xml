@@ -7,6 +7,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Ilaina mba hahitan'ny app ny lisitry ny APK rehetra (Android 11+) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:label="GasyBot"
@@ -22,9 +30,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Service hitsingevana eo ambonin'ny écran miaraka amin'ny kaontera Like -->
+        <!-- Service hitsingevana eo ambonin'ny écran (mitovy anarana amin'ny .kt!) -->
         <service
-            android:name=".FloatingOverlayService"
+            android:name=".FloatingControlService"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
