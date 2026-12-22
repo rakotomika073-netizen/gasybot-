@@ -28,15 +28,12 @@ class MacroAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: MacroAccessibilityService? = null
 
-        // Fotoana fijerena video random: 2s - 4s
         private const val MIN_WATCH_MS = 2000L
         private const val MAX_WATCH_MS = 4000L
 
-        // Toeran'ny bokotra Like araka ny sary (real screen coordinates)
         private const val LIKE_X_RATIO = ScreenColorReader.LIKE_CENTER_X_RATIO
         private const val LIKE_Y_RATIO = ScreenColorReader.LIKE_CENTER_Y_RATIO
 
-        // Swipe haingana sy lava eo afovoany (manimba ilay snapper/ViewPager2!)
         private const val SWIPE_X_RATIO = 0.48f
         private const val SWIPE_START_Y_RATIO = 0.78f
         private const val SWIPE_END_Y_RATIO = 0.14f
@@ -138,7 +135,6 @@ class MacroAccessibilityService : AccessibilityService() {
                     }
                     if (!isRunning) break
 
-                    // 1) Mijery video random: 2s - 4s
                     val watchMs = Random.nextLong(MIN_WATCH_MS, MAX_WATCH_MS + 1)
                     val secText = String.format("%.1fs", watchMs / 1000.0)
                     handler.post { onStatusMessage?.invoke("${getCountsLabel()} · $secText") }
@@ -146,7 +142,6 @@ class MacroAccessibilityService : AccessibilityService() {
 
                     if (!isInsideLockedApp(lockedPkg)) continue
 
-                    // 2) Smart Like check (FAIL-SAFE: tsy mikitika mihitsy raha tsy azo antoka!)
                     val state: Boolean? = if (smartLikeEnabled) {
                         checkAlreadyLikedState(likeX, likeY, realW, realH)
                     } else {
@@ -171,16 +166,14 @@ class MacroAccessibilityService : AccessibilityService() {
                             if (!sleepInterruptibly(Random.nextLong(260L, 460L))) break
                         }
                         null -> {
-                            // Tsy nahazo sary mazava ny ScreenColorReader -> TSY kitihina mba tsy hanala like!
-                            val err = ScreenColorReader.lastError ?: "NoImg"
-                            handler.post { onStatusMessage?.invoke("$err! | ${getCountsLabel()}") }
+                            val diag = ScreenColorReader.getDebugState()
+                            handler.post { onStatusMessage?.invoke("$diag | ${getCountsLabel()}") }
                             if (!sleepInterruptibly(220L)) break
                         }
                     }
 
                     if (!isRunning) break
 
-                    // 3) Flick mahitsy, lava sy haingana (140ms - 195ms) mba hivadika tsara ny video!
                     val sx = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.05f - 0.025f))
                     val sy = realH * (SWIPE_START_Y_RATIO + (Random.nextFloat() * 0.03f - 0.015f))
                     val ex = sx + Random.nextInt(-14, 15)
@@ -188,7 +181,6 @@ class MacroAccessibilityService : AccessibilityService() {
                     val swipeDur = Random.nextLong(140L, 195L)
                     dispatchFastFlick(sx, sy, ex, ey, swipeDur)
 
-                    // Miandry tsara (1.0s - 1.35s) hifaranan'ny scroll sy hisokatra ny video vaovao!
                     if (!sleepInterruptibly(Random.nextLong(1000L, 1350L))) break
                 } catch (_: InterruptedException) {
                     break
@@ -273,33 +265,23 @@ class MacroAccessibilityService : AccessibilityService() {
         sleepInterruptibly(durationMs + 60L)
     }
 
-    /**
-     * Mamerina:
-     * - true  = efa ORANGE (efa voa-like) -> SKIP!
-     * - false = tsy orange (mbola mainty) -> LIKE!
-     * - null  = tsy nahazo sary mazava -> TSY kitihina!
-     */
     private fun checkAlreadyLikedState(x: Float, y: Float, width: Float, height: Float): Boolean? {
-        // 1. Node check haingana
         val root = rootInActiveWindow
         if (root != null && hasLikedNodeAt(root, x.toInt(), y.toInt())) {
             return true
         }
 
-        // 2. MediaProjection (mandeha Vivo Y85 / Android 8.1!)
         if (ScreenColorReader.isActive()) {
-            val orange = ScreenColorReader.latestIsOrange
-            if (orange != null) {
-                return orange
+            val sampled = ScreenColorReader.trySampleNow()
+            if (sampled != null) {
+                return sampled
             }
         }
 
-        // 3. Fallback Android 11+ takeScreenshot
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return isOrangeRingViaScreenshot(x, y, width, height)
         }
 
-        // FAIL-SAFE: aza mikitika mihitsy raha tsy nahazo loko marina!
         return null
     }
 
