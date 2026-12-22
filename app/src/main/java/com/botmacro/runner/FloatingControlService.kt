@@ -1,5 +1,8 @@
 package com.botmacro.runner
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.graphics.Color
@@ -7,6 +10,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -15,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.hypot
@@ -29,6 +34,7 @@ class FloatingControlService : Service() {
     private lateinit var tvStatus: TextView
     private var captureOverlay: View? = null
     private var captureParams: WindowManager.LayoutParams? = null
+    private var overlayAdded = false
 
     private var isRecording = false
     private var smartLikeEnabled = true
@@ -39,6 +45,18 @@ class FloatingControlService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        startForegroundNotification()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            Toast.makeText(
+                this,
+                "Velomy aloha ny Floating window (Superposer)!",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+            return
+        }
+
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         overlayView = LayoutInflater.from(this).inflate(R.layout.overlay_bot, null)
 
@@ -75,7 +93,11 @@ class FloatingControlService : Service() {
         }
 
         btnRec.setOnClickListener {
-            val service = MacroAccessibilityService.instance ?: return@setOnClickListener
+            val service = MacroAccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(this, "Velomy aloha ny Accessibilite!", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             if (service.isMacroRunning()) {
                 service.stopMacro()
                 btnPlay.text = "Play"
@@ -91,7 +113,11 @@ class FloatingControlService : Service() {
             if (isRecording) {
                 stopLiveRecording(btnRec)
             }
-            val service = MacroAccessibilityService.instance ?: return@setOnClickListener
+            val service = MacroAccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(this, "Velomy aloha ny Accessibilite!", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             if (service.isMacroRunning()) {
                 service.stopMacro()
                 btnPlay.text = "Play"
@@ -128,18 +154,62 @@ class FloatingControlService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     controlParams.x = initialX + (event.rawX - touchX).toInt()
                     controlParams.y = initialY + (event.rawY - touchY).toInt()
-                    windowManager.updateViewLayout(overlayView, controlParams)
+                    try {
+                        if (overlayAdded) {
+                            windowManager.updateViewLayout(overlayView, controlParams)
+                        }
+                    } catch (_: Exception) {
+                    }
                     true
                 }
                 else -> false
             }
         }
 
-        windowManager.addView(overlayView, controlParams)
+        try {
+            windowManager.addView(overlayView, controlParams)
+            overlayAdded = true
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Tsy afaka nipoitra ilay floating: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+        }
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "botmacro_overlay_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "BotMacro Floating Control",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.createNotificationChannel(channel)
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle("BotMacro")
+            .setContentText("Mitsingevana vonona eo ambonin'ny app.")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .build()
+        try {
+            startForeground(1001, notification)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (::overlayView.isInitialized) {
+        startForegroundNotification()
+        if (::overlayView.isInitialized && overlayAdded) {
             val btnPlay = overlayView.findViewById<Button>(R.id.btnOverlayToggle)
             refreshOverlayStatus(btnPlay)
         }
@@ -207,7 +277,6 @@ class FloatingControlService : Service() {
                     val dist = hypot((upX - downX).toDouble(), (upY - downY).toDouble())
                     val isSwipe = dist >= 36.0
 
-                    // Compute exact wait delay since previous manual action
                     if (lastStepEndUptimeMs > 0L && recordedSteps.length() > 0) {
                         val gap = max(180L, min(8000L, downTime - lastStepEndUptimeMs))
                         val prevObj = recordedSteps.getJSONObject(recordedSteps.length() - 1)
@@ -236,7 +305,6 @@ class FloatingControlService : Service() {
                     recordedSteps.put(stepObj)
                     tvStatus.text = "REC: ${recordedSteps.length()} steps"
 
-                    // Temporarily pass touch through to the target APK underneath
                     val cp = captureParams
                     if (cp != null) {
                         cp.flags = cp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -264,10 +332,16 @@ class FloatingControlService : Service() {
             }
         }
 
-        // Insert shield BELOW the floating control bar so control buttons stay clickable
-        windowManager.removeView(overlayView)
-        windowManager.addView(shield, shieldParams)
-        windowManager.addView(overlayView, controlParams)
+        try {
+            if (overlayAdded) {
+                windowManager.removeView(overlayView)
+                overlayAdded = false
+            }
+            windowManager.addView(shield, shieldParams)
+            windowManager.addView(overlayView, controlParams)
+            overlayAdded = true
+        } catch (_: Exception) {
+        }
 
         captureOverlay = shield
         captureParams = shieldParams
@@ -302,8 +376,12 @@ class FloatingControlService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         removeCaptureOverlay()
-        if (::overlayView.isInitialized) {
-            windowManager.removeView(overlayView)
+        if (::overlayView.isInitialized && overlayAdded) {
+            try {
+                windowManager.removeView(overlayView)
+            } catch (_: Exception) {
+            }
+            overlayAdded = false
         }
     }
 }
