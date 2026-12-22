@@ -7,7 +7,6 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
@@ -15,10 +14,12 @@ import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 
 class MacroAccessibilityService : AccessibilityService() {
@@ -26,6 +27,19 @@ class MacroAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: MacroAccessibilityService? = null
+
+        // Fotoana fijerena video random: 2s - 4s (miovaova isaky ny video)
+        private const val MIN_WATCH_MS = 2000L
+        private const val MAX_WATCH_MS = 4000L
+
+        // Toeran'ny bokotra Like araka ny sary (real screen coordinates)
+        private const val LIKE_X_RATIO = ScreenColorReader.LIKE_CENTER_X_RATIO
+        private const val LIKE_Y_RATIO = ScreenColorReader.LIKE_CENTER_Y_RATIO
+
+        // Faritra swipe miakatra eo afovoany (tsy mikasika bokotra hafa)
+        private const val SWIPE_X_RATIO = 0.48f
+        private const val SWIPE_START_Y_RATIO = 0.72f
+        private const val SWIPE_END_Y_RATIO = 0.25f
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -34,6 +48,15 @@ class MacroAccessibilityService : AccessibilityService() {
     @Volatile
     private var currentForegroundPkg: String? = null
     private var currentThread: Thread? = null
+
+    @Volatile
+    var smartLikeEnabled: Boolean = true
+
+    @Volatile
+    private var likedCount: Int = 0
+    @Volatile
+    private var skippedCount: Int = 0
+
     var onStateChanged: ((Boolean) -> Unit)? = null
     var onStatusMessage: ((String) -> Unit)? = null
 
@@ -67,6 +90,14 @@ class MacroAccessibilityService : AccessibilityService() {
 
     fun isMacroRunning(): Boolean = isRunning
 
+    fun resetCounters() {
+        likedCount = 0
+        skippedCount = 0
+        handler.post { onStatusMessage?.invoke(getCountsLabel()) }
+    }
+
+    fun getCountsLabel(): String = "♥ $likedCount | Skip $skippedCount"
+
     private fun getLockedTargetPackage(): String {
         val prefs = getSharedPreferences("botmacro_ui", MODE_PRIVATE)
         return (prefs.getString("target_pkg", "") ?: "").trim()
@@ -87,80 +118,95 @@ class MacroAccessibilityService : AccessibilityService() {
         return fg == null || fg == lockedPkg
     }
 
+    /**
+     * Auto-loop 100%:
+     * 1) Mijery video random (2s - 4s)
+     * 2) Manamarina raha efa ORANGE (efa voa-like) ny boriborin'ny fo
+     *    - ORANGE -> SKIP (tsy manala like mihitsy!)
+     *    - MAINTY -> LIKE indray mandeha
+     * 3) Scroll miakatra toy ny olombelona -> miverina foana mandra-pindrina Stop
+     */
     fun startMacro() {
         if (isRunning) return
-        val jsonText = MacroStorage.loadActiveMacroJson(this)
-        val root = JSONObject(jsonText)
-        val steps = root.getJSONArray("steps")
-        if (steps.length() == 0) return
-
-        val refW = root.optInt("screenWidth", 1080).toFloat()
-        val refH = root.optInt("screenHeight", 2400).toFloat()
-        val loopCount = root.optInt("loopCount", 0)
-        val speed = root.optDouble("speedMultiplier", 1.0)
-        val jitterPx = root.optInt("jitterPx", 8)
-        val jitterMs = root.optInt("jitterMs", 150)
 
         val (realW, realH) = getDeviceResolution()
-        val scaleX = realW / refW
-        val scaleY = realH / refH
+        val likeX = realW * LIKE_X_RATIO
+        val likeY = realH * LIKE_Y_RATIO
 
         isRunning = true
         handler.post { onStateChanged?.invoke(true) }
-        currentThread = Thread {
-            var iteration = 0
-            while (isRunning && (loopCount == 0 || iteration < loopCount)) {
-                iteration++
-                for (i in 0 until steps.length()) {
-                    if (!isRunning) break
 
-                    // Enforce running ONLY inside the user-selected APK
+        currentThread = Thread {
+            while (isRunning) {
+                try {
                     val lockedPkg = getLockedTargetPackage()
                     while (isRunning && !isInsideLockedApp(lockedPkg)) {
-                        handler.post { onStatusMessage?.invoke("Paused: open selected APK") }
-                        Thread.sleep(600)
+                        handler.post { onStatusMessage?.invoke("Paused: sokafy ilay app") }
+                        sleepInterruptibly(500L)
                     }
                     if (!isRunning) break
-                    handler.post { onStatusMessage?.invoke("Loop #$iteration · Step ${i + 1}/${steps.length()}") }
-                    val step = steps.getJSONObject(i)
-                    val type = step.getString("type")
-                    val x = step.optDouble("x", 540.0).toFloat() * scaleX
-                    val y = step.optDouble("y", 1200.0).toFloat() * scaleY
-                    val x2 = step.optDouble("x2", x.toDouble()).toFloat() * scaleX
-                    val y2 = step.optDouble("y2", y.toDouble()).toFloat() * scaleY
-                    val dur = max(40L, (step.optLong("durationMs", 80L) / speed).toLong())
-                    val delayAfter = max(0L, (step.optLong("delayAfterMs", 400L) / speed).toLong())
 
-                    when (type) {
-                        "tap" -> dispatchTap(applyJitter(x, jitterPx), applyJitter(y, jitterPx), dur)
-                        "like_if_unliked" -> {
-                            if (!isAlreadyLikedAt(x, y)) {
-                                dispatchTap(applyJitter(x, jitterPx), applyJitter(y, jitterPx), dur)
-                            }
-                        }
-                        "long_press" -> dispatchTap(applyJitter(x, jitterPx), applyJitter(y, jitterPx), dur)
-                        "swipe" -> dispatchSwipe(
-                            applyJitter(x, jitterPx),
-                            applyJitter(y, jitterPx),
-                            applyJitter(x2, jitterPx),
-                            applyJitter(y2, jitterPx),
-                            dur
-                        )
-                        "key_back" -> performGlobalAction(GLOBAL_ACTION_BACK)
-                        "key_home" -> performGlobalAction(GLOBAL_ACTION_HOME)
-                        "text" -> inputTextToFocusedNode(step.optString("text", ""))
-                        "wait" -> Thread.sleep(dur)
+                    // 1) Mijery video mandritra ny 2s - 4s (random isaky ny video)
+                    val watchMs = Random.nextLong(MIN_WATCH_MS, MAX_WATCH_MS + 1)
+                    val secText = String.format("%.1fs", watchMs / 1000.0)
+                    handler.post { onStatusMessage?.invoke("${getCountsLabel()} · $secText") }
+                    if (!sleepInterruptibly(watchMs)) break
+
+                    // Hamarino indray raha mbola ao anaty app
+                    if (!isInsideLockedApp(lockedPkg)) continue
+
+                    // 2) Smart Like check (ORANGE ring = efa voa-like -> SKIP!)
+                    val alreadyLiked = if (smartLikeEnabled) {
+                        isAlreadyLikedAt(likeX, likeY, realW, realH)
+                    } else {
+                        false
                     }
 
-                    val finalDelay = applyTimeJitter(delayAfter, jitterMs)
-                    if (finalDelay > 0 && isRunning) {
-                        Thread.sleep(finalDelay)
+                    if (alreadyLiked) {
+                        skippedCount++
+                        handler.post { onStatusMessage?.invoke("Skip! ${getCountsLabel()}") }
+                        if (!sleepInterruptibly(Random.nextLong(120L, 260L))) break
+                    } else {
+                        val tx = applyJitter(likeX, 10)
+                        val ty = applyJitter(likeY, 10)
+                        val tapDur = Random.nextLong(55L, 115L)
+                        dispatchTap(tx, ty, tapDur)
+                        likedCount++
+                        handler.post { onStatusMessage?.invoke("${getCountsLabel()}") }
+                        if (!sleepInterruptibly(Random.nextLong(260L, 480L))) break
                     }
+
+                    if (!isRunning) break
+
+                    // 3) Scroll miakatra toy ny olombelona (misy fiolikolika kely)
+                    val sx = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.08f - 0.04f))
+                    val sy = realH * (SWIPE_START_Y_RATIO + (Random.nextFloat() * 0.05f - 0.025f))
+                    val ex = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.08f - 0.04f))
+                    val ey = realH * (SWIPE_END_Y_RATIO + (Random.nextFloat() * 0.05f - 0.025f))
+                    val swipeDur = Random.nextLong(260L, 440L)
+                    dispatchHumanSwipe(sx, sy, ex, ey, swipeDur)
+
+                    // Miandry kely hisokatra tsara ny video manaraka
+                    if (!sleepInterruptibly(Random.nextLong(520L, 860L))) break
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                    if (!sleepInterruptibly(400L)) break
                 }
             }
             isRunning = false
             handler.post { onStateChanged?.invoke(false) }
         }.apply { start() }
+    }
+
+    private fun sleepInterruptibly(totalMs: Long): Boolean {
+        var remaining = totalMs
+        while (remaining > 0 && isRunning) {
+            val chunk = minOf(150L, remaining)
+            Thread.sleep(chunk)
+            remaining -= chunk
+        }
+        return isRunning
     }
 
     fun forwardGestureThroughOverlay(
@@ -211,29 +257,38 @@ class MacroAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         handler.post { dispatchGesture(gesture, null, null) }
-        Thread.sleep(durationMs + 30)
+        sleepInterruptibly(durationMs + 40L)
     }
 
-    private fun dispatchSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
+    private fun dispatchHumanSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long) {
+        val midX = (x1 + x2) / 2f + Random.nextInt(-22, 23)
+        val midY = (y1 + y2) / 2f
         val path = Path().apply {
             moveTo(x1, y1)
-            lineTo(x2, y2)
+            quadTo(midX, midY, x2, y2)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         handler.post { dispatchGesture(gesture, null, null) }
-        Thread.sleep(durationMs + 40)
+        sleepInterruptibly(durationMs + 50L)
     }
 
-    private fun isAlreadyLikedAt(x: Float, y: Float): Boolean {
-        // 1. Inspect Accessibility UI node around (x, y)
+    private fun isAlreadyLikedAt(x: Float, y: Float, width: Float, height: Float): Boolean {
+        // 1. MediaProjection (mandeha Android 8.1 Vivo Y85 -> Android 15!)
+        val orangeState = ScreenColorReader.latestIsOrange
+        if (ScreenColorReader.isActive() && orangeState != null) {
+            return orangeState
+        }
+
+        // 2. Accessibility UI node check (raha misy marika selected/unlike)
         val root = rootInActiveWindow
         if (root != null && hasLikedNodeAt(root, x.toInt(), y.toInt())) {
             return true
         }
-        // 2. Android 11+ pixel check: detect filled red/pink Like heart
+
+        // 3. Fallback Android 11+ takeScreenshot (orange ring check)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return isPixelRedAt(x.toInt(), y.toInt())
+            return isOrangeRingViaScreenshot(x, y, width, height)
         }
         return false
     }
@@ -243,7 +298,12 @@ class MacroAccessibilityService : AccessibilityService() {
         node.getBoundsInScreen(bounds)
         if (bounds.contains(x, y)) {
             val desc = (node.contentDescription?.toString() ?: "").lowercase()
-            if (node.isSelected || node.isChecked || desc.contains("liked") || desc.contains("unlike")) {
+            if (node.isSelected ||
+                node.isChecked ||
+                desc.contains("liked") ||
+                desc.contains("unlike") ||
+                desc.contains("retirer")
+            ) {
                 return true
             }
         }
@@ -254,9 +314,9 @@ class MacroAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun isPixelRedAt(x: Int, y: Int): Boolean {
+    private fun isOrangeRingViaScreenshot(cx: Float, cy: Float, imgW: Float, imgH: Float): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
-        var alreadyLikedColor = false
+        var isOrange = false
         val latch = CountDownLatch(1)
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
@@ -268,22 +328,30 @@ class MacroAccessibilityService : AccessibilityService() {
                         val bmp = Bitmap.wrapHardwareBuffer(hwBuffer, result.colorSpace)
                         if (bmp != null) {
                             val swBmp = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                            val offsets = intArrayOf(0, -10, 10)
-                            outer@ for (dx in offsets) {
-                                for (dy in offsets) {
-                                    val sx = (x + dx).coerceIn(0, swBmp.width - 1)
-                                    val sy = (y + dy).coerceIn(0, swBmp.height - 1)
-                                    val px = swBmp.getPixel(sx, sy)
-                                    val r = Color.red(px)
-                                    val g = Color.green(px)
-                                    val b = Color.blue(px)
-                                    val isRedHeart = r > 175 && g < 115 && b < 135
-                                    val isBlueThumb = b > 180 && r < 95 && g > 70
-                                    if (isRedHeart || isBlueThumb) {
-                                        alreadyLikedColor = true
-                                        break@outer
+                            val radii = floatArrayOf(imgW * 0.030f, imgW * 0.044f)
+                            var orangeHits = 0
+                            var total = 0
+                            for (radius in radii) {
+                                for (deg in 0 until 360 step 30) {
+                                    val rad = Math.toRadians(deg.toDouble())
+                                    val px = (cx + radius * cos(rad)).roundToInt()
+                                    val py = (cy + radius * sin(rad)).roundToInt()
+                                    if (px in 0 until swBmp.width && py in 0 until swBmp.height) {
+                                        val c = swBmp.getPixel(px, py)
+                                        total++
+                                        if (ScreenColorReader.isOrangeLikeColor(
+                                                Color.red(c),
+                                                Color.green(c),
+                                                Color.blue(c)
+                                            )
+                                        ) {
+                                            orangeHits++
+                                        }
                                     }
                                 }
+                            }
+                            if (total > 0 && orangeHits.toFloat() / total >= 0.30f) {
+                                isOrange = true
                             }
                             swBmp.recycle()
                             bmp.recycle()
@@ -301,28 +369,13 @@ class MacroAccessibilityService : AccessibilityService() {
             }
         )
         latch.await(450, TimeUnit.MILLISECONDS)
-        return alreadyLikedColor
-    }
-
-    private fun inputTextToFocusedNode(text: String) {
-        val rootNode = rootInActiveWindow ?: return
-        val focused = rootNode.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        return isOrange
     }
 
     private fun applyJitter(coord: Float, jitter: Int): Float {
         if (jitter <= 0) return coord
         val offset = Random.nextInt(-jitter, jitter + 1)
         return max(1f, coord + offset)
-    }
-
-    private fun applyTimeJitter(ms: Long, jitter: Int): Long {
-        if (jitter <= 0) return ms
-        val offset = Random.nextInt(-jitter, jitter + 1)
-        return max(20L, ms + offset)
     }
 
     private fun getDeviceResolution(): Pair<Float, Float> {
