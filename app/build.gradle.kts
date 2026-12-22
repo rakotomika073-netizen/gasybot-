@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "mg.gasybot.overlay"
+    namespace = "com.botmacro.runner"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "mg.gasybot.overlay"
+        applicationId = "com.botmacro.runner"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
