@@ -3,7 +3,10 @@ package com.botmacro.runner
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -132,13 +135,33 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Enable BotMacro Accessibility Service first", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            startService(Intent(this, FloatingControlService::class.java))
+
+            val overlayIntent = Intent(this, FloatingControlService::class.java)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(overlayIntent)
+                } else {
+                    startService(overlayIntent)
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+
             val targetLaunch = if (selectedPkg.isNotEmpty()) {
                 packageManager.getLaunchIntentForPackage(selectedPkg)
             } else null
 
             if (targetLaunch != null) {
-                startActivity(targetLaunch)
+                targetLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Miandry kely 350ms mba hipoitra aloha ny floating bar vao misokatra ny app
+                Handler(Looper.getMainLooper()).postDelayed({
+                    try {
+                        startActivity(targetLaunch)
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Tsy afaka nanokatra ilay app.", Toast.LENGTH_LONG).show()
+                    }
+                }, 350L)
             } else {
                 Toast.makeText(this, "Pick an installed APK from the list first.", Toast.LENGTH_LONG).show()
             }
