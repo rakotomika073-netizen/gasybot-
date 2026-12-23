@@ -28,13 +28,14 @@ class MacroAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: MacroAccessibilityService? = null
 
-        private const val MIN_WATCH_MS = 2000L
-        private const val MAX_WATCH_MS = 4000L
+        // Vitesse haingana + random (manodidina 1000 like / ~35-45 minitra)
+        private const val MIN_WATCH_MS = 700L
+        private const val MAX_WATCH_MS = 1400L
 
         private const val LIKE_X_RATIO = ScreenColorReader.LIKE_CENTER_X_RATIO
         private const val LIKE_Y_RATIO = ScreenColorReader.LIKE_CENTER_Y_RATIO
 
-        // Swipe lava sy haingana (80% -> 19%, 61% ny écran!)
+        // Swipe lava sy mafy (80% -> 19%, 61% ny écran!)
         private const val SWIPE_X_RATIO = 0.50f
         private const val SWIPE_START_Y_RATIO = 0.80f
         private const val SWIPE_END_Y_RATIO = 0.19f
@@ -132,69 +133,83 @@ class MacroAccessibilityService : AccessibilityService() {
                     val lockedPkg = getLockedTargetPackage()
                     while (isRunning && !isInsideLockedApp(lockedPkg)) {
                         handler.post { onStatusMessage?.invoke("Paused: sokafy ilay app") }
-                        sleepInterruptibly(500L)
+                        sleepInterruptibly(450L)
                     }
                     if (!isRunning) break
 
-                    // 1) Mijery video random: 2s - 4s
-                    val watchMs = Random.nextLong(MIN_WATCH_MS, MAX_WATCH_MS + 1)
-                    val secText = String.format("%.1fs", watchMs / 1000.0)
-                    handler.post { onStatusMessage?.invoke("${getCountsLabel()} · $secText") }
-                    if (!sleepInterruptibly(watchMs)) break
-
-                    if (!isInsideLockedApp(lockedPkg)) continue
-
-                    // 2) Smart Like check (ORANGE ring = skip!)
-                    val state: Boolean? = if (smartLikeEnabled) {
+                    // 1) Jereo haingana raha efa ORANGE -> SKIP avy hatrany (tsy mandany fotoana!)
+                    val initialState: Boolean? = if (smartLikeEnabled) {
                         checkAlreadyLikedState(likeX, likeY, realW, realH)
                     } else {
                         false
                     }
 
-                    when (state) {
-                        true -> {
+                    if (initialState == true) {
+                        skippedCount++
+                        val pct = ScreenColorReader.lastOrangePercent
+                        handler.post { onStatusMessage?.invoke("SKIP O:$pct% | ${getCountsLabel()}") }
+                        if (!sleepInterruptibly(Random.nextLong(60L, 120L))) break
+                    } else if (initialState == null) {
+                        val diag = ScreenColorReader.getDebugState()
+                        handler.post { onStatusMessage?.invoke("$diag | ${getCountsLabel()}") }
+                        if (!sleepInterruptibly(180L)) break
+                    } else {
+                        // 2) Mijery kely random (0.7s - 1.4s) alohan'ny Like
+                        val watchMs = Random.nextLong(MIN_WATCH_MS, MAX_WATCH_MS + 1)
+                        val secText = String.format("%.1fs", watchMs / 1000.0)
+                        handler.post { onStatusMessage?.invoke("${getCountsLabel()} · $secText") }
+                        if (!sleepInterruptibly(watchMs)) break
+
+                        if (!isInsideLockedApp(lockedPkg)) continue
+
+                        // Fanamarinana farany alohan'ny tap (100% tsy manala like!)
+                        val finalCheck: Boolean? = if (smartLikeEnabled) {
+                            checkAlreadyLikedState(likeX, likeY, realW, realH)
+                        } else {
+                            false
+                        }
+
+                        if (finalCheck == true) {
                             skippedCount++
                             val pct = ScreenColorReader.lastOrangePercent
                             handler.post { onStatusMessage?.invoke("SKIP O:$pct% | ${getCountsLabel()}") }
-                            if (!sleepInterruptibly(Random.nextLong(140L, 240L))) break
-                        }
-                        false -> {
+                            if (!sleepInterruptibly(Random.nextLong(60L, 120L))) break
+                        } else if (finalCheck == false) {
                             val tx = applyJitter(likeX, 8)
                             val ty = applyJitter(likeY, 8)
-                            val tapDur = Random.nextLong(55L, 105L)
+                            val tapDur = Random.nextLong(45L, 75L)
                             dispatchTap(tx, ty, tapDur)
                             likedCount++
                             val pct = ScreenColorReader.lastOrangePercent
                             handler.post { onStatusMessage?.invoke("LIKE O:$pct% | ${getCountsLabel()}") }
-                            if (!sleepInterruptibly(Random.nextLong(240L, 420L))) break
-                        }
-                        null -> {
+                            if (!sleepInterruptibly(Random.nextLong(100L, 190L))) break
+                        } else {
                             val diag = ScreenColorReader.getDebugState()
                             handler.post { onStatusMessage?.invoke("$diag | ${getCountsLabel()}") }
-                            if (!sleepInterruptibly(220L)) break
+                            if (!sleepInterruptibly(150L)) break
                         }
                     }
 
                     if (!isRunning) break
 
-                    // 3) Strong vertical swipe (80% -> 19%, 175ms-235ms)
+                    // 3) Swipe haingana sy mafy (80% -> 19%, 155ms - 210ms)
                     val sx = realW * (SWIPE_X_RATIO + (Random.nextFloat() * 0.06f - 0.03f))
                     val sy = realH * (SWIPE_START_Y_RATIO + (Random.nextFloat() * 0.02f - 0.01f))
                     val ex = sx + Random.nextInt(-10, 11)
                     val ey = realH * (SWIPE_END_Y_RATIO + (Random.nextFloat() * 0.02f - 0.01f))
-                    val swipeDur = Random.nextLong(175L, 235L)
+                    val swipeDur = Random.nextLong(155L, 210L)
                     val swiped = dispatchStrongSwipe(sx, sy, ex, ey, swipeDur)
                     if (!swiped && isRunning) {
                         handler.post { onStatusMessage?.invoke("SwpX | ${getCountsLabel()}") }
-                        dispatchStrongSwipe(sx, realH * 0.80f, ex, realH * 0.25f, 200L)
+                        dispatchStrongSwipe(sx, realH * 0.80f, ex, realH * 0.25f, 185L)
                     }
 
-                    // Miandry tsara (1.0s - 1.35s) hisokatra ny video vaovao
-                    if (!sleepInterruptibly(Random.nextLong(1000L, 1350L))) break
+                    // Miandry vetivety (550ms - 780ms) hisokatra ny video vaovao
+                    if (!sleepInterruptibly(Random.nextLong(550L, 780L))) break
                 } catch (_: InterruptedException) {
                     break
                 } catch (_: Exception) {
-                    if (!sleepInterruptibly(400L)) break
+                    if (!sleepInterruptibly(300L)) break
                 }
             }
             isRunning = false
@@ -205,7 +220,7 @@ class MacroAccessibilityService : AccessibilityService() {
     private fun sleepInterruptibly(totalMs: Long): Boolean {
         var remaining = totalMs
         while (remaining > 0 && isRunning) {
-            val chunk = minOf(150L, remaining)
+            val chunk = minOf(120L, remaining)
             Thread.sleep(chunk)
             remaining -= chunk
         }
@@ -260,7 +275,7 @@ class MacroAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         handler.post { dispatchGesture(gesture, null, null) }
-        sleepInterruptibly(durationMs + 40L)
+        sleepInterruptibly(durationMs + 30L)
     }
 
     private fun dispatchStrongSwipe(
@@ -300,7 +315,7 @@ class MacroAccessibilityService : AccessibilityService() {
             }
         }
         try {
-            latch.await(durationMs + 600L, TimeUnit.MILLISECONDS)
+            latch.await(durationMs + 500L, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             return false
         }
