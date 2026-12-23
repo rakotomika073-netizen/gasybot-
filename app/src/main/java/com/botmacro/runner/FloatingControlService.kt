@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -19,6 +20,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -33,6 +35,7 @@ class FloatingControlService : Service() {
     private lateinit var overlayView: View
     private lateinit var controlParams: WindowManager.LayoutParams
     private lateinit var tvStatus: TextView
+    private var dotLive: View? = null
     private var captureOverlay: View? = null
     private var captureParams: WindowManager.LayoutParams? = null
     private var overlayAdded = false
@@ -72,6 +75,7 @@ class FloatingControlService : Service() {
             WindowManager.LayoutParams.TYPE_PHONE
         }
 
+        // Apetraka eo ambony indrindra afovoany mba tsy hanakana ny swipe 80% -> 19%
         controlParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -79,22 +83,31 @@ class FloatingControlService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 220
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = dpInt(34f)
         }
 
+        val overlayRoot = overlayView.findViewById<LinearLayout>(R.id.overlayRoot)
+        dotLive = overlayView.findViewById(R.id.dotOverlayLive)
         tvStatus = overlayView.findViewById(R.id.tvOverlayStatus)
         val btnRec = overlayView.findViewById<Button>(R.id.btnOverlayRec)
         val btnSmart = overlayView.findViewById<Button>(R.id.btnOverlaySmart)
         val btnPlay = overlayView.findViewById<Button>(R.id.btnOverlayToggle)
         val btnClose = overlayView.findViewById<Button>(R.id.btnOverlayClose)
 
+        // Dark Emerald Pro frosted pill styling
+        overlayRoot?.background = roundedBox("#E80B111A", "#2A3A4E", 999f, 1f)
+        btnRec.background = roundedBox("#1F2937", "#334155", 999f, 1f)
+        styleSmartButton(btnSmart, smartLikeEnabled)
+        stylePlayButton(btnPlay, false)
+        styleLiveDot(false)
+
         refreshOverlayStatus(btnPlay)
 
         btnSmart.setOnClickListener {
             smartLikeEnabled = !smartLikeEnabled
-            btnSmart.text = if (smartLikeEnabled) "Smart: ON" else "Smart: OFF"
+            styleSmartButton(btnSmart, smartLikeEnabled)
         }
 
         btnRec.setOnClickListener {
@@ -105,7 +118,8 @@ class FloatingControlService : Service() {
             }
             if (service.isMacroRunning()) {
                 service.stopMacro()
-                btnPlay.text = "Play"
+                stylePlayButton(btnPlay, false)
+                styleLiveDot(false)
             }
             if (!isRecording) {
                 startLiveRecording(layoutType, btnRec)
@@ -125,15 +139,17 @@ class FloatingControlService : Service() {
             }
             if (service.isMacroRunning()) {
                 service.stopMacro()
-                btnPlay.text = "Play"
-                tvStatus.text = "Paused | ${service.getCountsLabel()}"
+                stylePlayButton(btnPlay, false)
+                styleLiveDot(false)
+                tvStatus.text = service.getCountsLabel()
             } else {
                 if (ScreenColorReader.hasPermission() && !ScreenColorReader.isActive()) {
                     ScreenColorReader.start(this)
                 }
                 service.smartLikeEnabled = smartLikeEnabled
                 service.startMacro()
-                btnPlay.text = "Stop"
+                stylePlayButton(btnPlay, true)
+                styleLiveDot(true)
                 tvStatus.text = service.getCountsLabel()
             }
         }
@@ -188,12 +204,40 @@ class FloatingControlService : Service() {
         }
     }
 
+    private fun stylePlayButton(btn: Button, running: Boolean) {
+        if (running) {
+            btn.text = "Stop"
+            btn.setTextColor(Color.WHITE)
+            btn.background = roundedBox("#EF4444", null, 999f, 0f)
+        } else {
+            btn.text = "Play"
+            btn.setTextColor(Color.parseColor("#052E16"))
+            btn.background = roundedBox("#10B981", null, 999f, 0f)
+        }
+    }
+
+    private fun styleSmartButton(btn: Button, on: Boolean) {
+        if (on) {
+            btn.text = "Smart"
+            btn.setTextColor(Color.parseColor("#6EE7B7"))
+            btn.background = roundedBox("#122B22", "#10B981", 999f, 1f)
+        } else {
+            btn.text = "Off"
+            btn.setTextColor(Color.parseColor("#94A3B8"))
+            btn.background = roundedBox("#1F2937", "#334155", 999f, 1f)
+        }
+    }
+
+    private fun styleLiveDot(running: Boolean) {
+        dotLive?.background = roundedBox(if (running) "#10B981" else "#64748B", null, 999f, 0f)
+    }
+
     private fun startForegroundNotification() {
         val channelId = "botmacro_overlay_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "BotMacro Floating Control",
+                "GasyBot Floating Control",
                 NotificationManager.IMPORTANCE_LOW
             )
             val manager = getSystemService(NotificationManager::class.java)
@@ -207,7 +251,7 @@ class FloatingControlService : Service() {
         }
         val notification = builder
             .setContentTitle("GasyBot")
-            .setContentText("Auto Smart-Like vonona (2s-4s).")
+            .setContentText("Gasy bot by Mika rakoto · vonona")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .build()
         try {
@@ -243,18 +287,22 @@ class FloatingControlService : Service() {
     private fun refreshOverlayStatus(btnPlay: Button) {
         val svc = MacroAccessibilityService.instance
         if (!isRecording) {
-            val colorReady = if (ScreenColorReader.hasPermission()) "OK" else "NoColor"
-            tvStatus.text = if (svc != null && svc.isMacroRunning()) {
-                svc.getCountsLabel()
+            val colorReady = if (ScreenColorReader.hasPermission()) "OK" else "NoPerm"
+            val running = svc != null && svc.isMacroRunning()
+            stylePlayButton(btnPlay, running)
+            styleLiveDot(running)
+            tvStatus.text = if (running) {
+                svc?.getCountsLabel() ?: "♥ 0 | Skip 0"
             } else {
-                "Auto 2-4s ($colorReady)"
+                "♥ 0 | Skip 0 · $colorReady"
             }
         }
         svc?.let { activeSvc ->
             activeSvc.onStateChanged = { running ->
-                btnPlay.text = if (running) "Stop" else "Play"
+                stylePlayButton(btnPlay, running)
+                styleLiveDot(running)
                 if (!running && !isRecording) {
-                    tvStatus.text = "Paused | ${activeSvc.getCountsLabel()}"
+                    tvStatus.text = activeSvc.getCountsLabel()
                 }
             }
             activeSvc.onStatusMessage = { msg ->
@@ -270,7 +318,7 @@ class FloatingControlService : Service() {
         recordedSteps = JSONArray()
         lastStepEndUptimeMs = 0L
         btnRec.text = "Done"
-        tvStatus.text = "REC: Do first pass..."
+        tvStatus.text = "REC..."
 
         val shield = View(this).apply {
             setBackgroundColor(Color.argb(18, 220, 38, 38))
@@ -329,7 +377,7 @@ class FloatingControlService : Service() {
                         put("delayAfterMs", 650L)
                     }
                     recordedSteps.put(stepObj)
-                    tvStatus.text = "REC: ${recordedSteps.length()} steps"
+                    tvStatus.text = "REC: ${recordedSteps.length()}"
 
                     val cp = captureParams
                     if (cp != null) {
@@ -382,9 +430,9 @@ class FloatingControlService : Service() {
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay.getRealMetrics(metrics)
             MacroStorage.saveLiveMacro(this, recordedSteps, metrics.widthPixels, metrics.heightPixels)
-            tvStatus.text = "Saved ${recordedSteps.length()} steps"
+            tvStatus.text = "Saved ${recordedSteps.length()}"
         } else {
-            tvStatus.text = "Auto 2-4s"
+            tvStatus.text = MacroAccessibilityService.instance?.getCountsLabel() ?: "♥ 0 | Skip 0"
         }
     }
 
@@ -411,4 +459,19 @@ class FloatingControlService : Service() {
             overlayAdded = false
         }
     }
+
+    private fun roundedBox(
+        fillHex: String,
+        strokeHex: String?,
+        radiusDp: Float,
+        strokeDp: Float
+    ): GradientDrawable = GradientDrawable().apply {
+        setColor(Color.parseColor(fillHex))
+        cornerRadius = radiusDp * resources.displayMetrics.density
+        if (strokeHex != null && strokeDp > 0f) {
+            setStroke(dpInt(strokeDp), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun dpInt(value: Float): Int = (value * resources.displayMetrics.density).toInt()
 }
